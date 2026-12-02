@@ -5,7 +5,7 @@ import * as definition from '@/definition';
 import * as log from '@/log';
 import { scanTagRanges } from '@/matcher';
 import * as vscode from 'vscode';
-import { buildExcludeGlob, buildIncludeGlob, compileGitignoreGlobs } from './files';
+import { buildIncludeGlob, compileExcludes, compileGitignoreGlobs, planExcludes } from './files';
 import { buildTagItems } from './model';
 
 /** files read and scanned at once */
@@ -100,12 +100,24 @@ export class PanelScanner {
       exclude.push(...await this.readGitignoreGlobs(token));
     }
 
-    return vscode.workspace.findFiles(
+    // `findFiles` takes one exclude pattern and the platform search fails when
+    // it grows past the command line limit, which a workspace with many
+    // `.gitignore` files easily reaches (issue #85)
+    const { pattern, remaining } = planExcludes(exclude);
+    const files = await vscode.workspace.findFiles(
       buildIncludeGlob(panel.includeGlobs),
-      buildExcludeGlob(exclude) ?? null,
+      pattern ?? null,
       panel.maxFiles,
       token,
     );
+
+    if (!remaining.length) {
+      return files;
+    }
+
+    const isExcluded = compileExcludes(remaining);
+
+    return files.filter(uri => !isExcluded(vscode.workspace.asRelativePath(uri, false)));
   }
 
   /** Globs of every `.gitignore` of the workspace, resolved against its folder. */

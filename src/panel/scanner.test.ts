@@ -148,6 +148,29 @@ describe('panel scanner', () => {
     expect(exclude).toBe('{**/node_modules,**/node_modules/**}');
   });
 
+  it('filters the files of overflowing gitignore globs itself', async () => {
+    const gitignore = fileUri('/.gitignore');
+    const kept = fileUri('/src/kept.ts');
+    const ignored = fileUri('/vendor/ignored.ts');
+    mocks.findFiles.mockImplementation(async (include: string) => (include === '**/.gitignore'
+      ? [gitignore]
+      : [kept, ignored]));
+    // enough directives to overflow the exclude pattern of `findFiles`: the
+    // trailing `vendor` is part of what it could not take (issue #85)
+    const directives = Array.from({ length: 500 }, (_, i) => `dir${i}`);
+    mocks.readFile.mockImplementation(async (uri: Uri) => (uri.path === '/.gitignore'
+      ? encode(`${[...directives, 'vendor'].join('\n')}\n`)
+      : encode('// TODO: kept\n')));
+    mocks.panel.useGitignore = true;
+
+    const tags = store();
+    const result = await new PanelScanner(tags).scan();
+
+    expect(result.files).toBe(1);
+    expect(tags.get('file:///src/kept.ts')).toHaveLength(1);
+    expect(tags.get('file:///vendor/ignored.ts')).toBeUndefined();
+  });
+
   it('scans only the given files when they are passed', async () => {
     const a = fileUri('/a.ts');
     mocks.readFile.mockImplementation(async () => encode('// TODO: alpha\n'));

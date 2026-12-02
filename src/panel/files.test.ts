@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildExcludeGlob,
   buildIncludeGlob,
   compileExcludes,
   compileGitignoreGlobs,
   compilePathGlob,
+  planExcludes,
 } from './files';
 
 describe('buildIncludeGlob', () => {
@@ -18,15 +18,33 @@ describe('buildIncludeGlob', () => {
   });
 });
 
-describe('buildExcludeGlob', () => {
-  it('is undefined when nothing is excluded', () => {
-    expect(buildExcludeGlob([])).toBeUndefined();
+describe('planExcludes', () => {
+  it('hands every glob to findFiles when they fit', () => {
+    const plan = planExcludes(['**/.git/**', '**/node_modules/**']);
+
+    expect(plan).toEqual({ pattern: '{**/.git/**,**/node_modules/**}', remaining: [] });
   });
 
-  it('combines the globs of the settings and of gitignore', () => {
-    const exclude = ['**/.git/**', '**/node_modules/**'];
+  it('returns no pattern when nothing is excluded', () => {
+    expect(planExcludes([])).toEqual({ pattern: undefined, remaining: [] });
+    expect(planExcludes(['', '  '])).toEqual({ pattern: undefined, remaining: [] });
+  });
 
-    expect(buildExcludeGlob(exclude)).toBe('{**/.git/**,**/node_modules/**}');
+  it('keeps the pattern under the limit and filters the rest in memory', () => {
+    const exclude = ['**/.git/**', '**/node_modules/**', '**/a-very-long-directory-name/**'];
+    // room for the first two globs only: 2 braces + 19 + 1 + 21
+    const plan = planExcludes(exclude, 43);
+
+    expect(plan.pattern).toBe('{**/.git/**,**/node_modules/**}');
+    expect(plan.remaining).toEqual(['**/a-very-long-directory-name/**']);
+  });
+
+  it('leaves a glob that alone exceeds the limit to the in-memory filter', () => {
+    const long = `**/${'x'.repeat(100)}/**`;
+    const plan = planExcludes(['**/.git/**', long], 20);
+
+    expect(plan.pattern).toBe('{**/.git/**}');
+    expect(plan.remaining).toEqual([long]);
   });
 });
 

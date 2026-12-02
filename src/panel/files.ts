@@ -13,12 +13,14 @@ export function buildIncludeGlob(includeGlobs: string[]): string {
 }
 
 /**
- * Exclude pattern of `findFiles`, or `undefined` when nothing is excluded
- * (callers pass `null` to `findFiles` in that case).
+ * Upper bound of the exclude pattern handed to `findFiles`.
+ *
+ * `findFiles` passes the single exclude glob down to the platform file search,
+ * where it ends up in a command line: every `.gitignore` of a workspace adds
+ * to it, and a pattern past the operating system limit fails with
+ * `ENAMETOOLONG` (issue #85).
  */
-export function buildExcludeGlob(excludeGlobs: string[]): string | undefined {
-  return joinGlobs(excludeGlobs);
-}
+export const MAX_EXCLUDE_PATTERN_LENGTH = 4096;
 
 /**
  * `findFiles` takes a single pattern, so several globs are combined into a
@@ -28,6 +30,46 @@ function joinGlobs(globs: string[]): string | undefined {
   const patterns = globs.map(glob => glob.trim()).filter(Boolean);
 
   return patterns.length ? `{${patterns.join(',')}}` : undefined;
+}
+
+export interface ExcludePlan {
+  /** pattern for `findFiles`, `undefined` when nothing is left for it */
+  pattern?: string;
+  /** globs that did not fit the pattern, to be matched against found paths */
+  remaining: string[];
+}
+
+/**
+ * Split the exclude globs into what `findFiles` can still take and what has
+ * to be filtered afterwards.
+ *
+ * The pattern is capped at `MAX_EXCLUDE_PATTERN_LENGTH` characters (issue
+ * #85); the globs past the cap are returned as `remaining` and must be applied
+ * to the paths `findFiles` returned, so nothing stops being excluded.
+ */
+export function planExcludes(
+  excludeGlobs: string[],
+  limit = MAX_EXCLUDE_PATTERN_LENGTH,
+): ExcludePlan {
+  const patterns = excludeGlobs.map(glob => glob.trim()).filter(Boolean);
+  const fit: string[] = [];
+  const remaining: string[] = [];
+  // `{a,b}` costs two braces plus one comma between neighbours
+  let length = 2;
+
+  for (const pattern of patterns) {
+    const cost = pattern.length + (fit.length ? 1 : 0);
+
+    if (length + cost <= limit) {
+      fit.push(pattern);
+      length += cost;
+    }
+    else {
+      remaining.push(pattern);
+    }
+  }
+
+  return { pattern: joinGlobs(fit), remaining };
 }
 
 // # Gitignore
